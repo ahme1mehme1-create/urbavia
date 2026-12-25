@@ -7,6 +7,45 @@
 <title>URBAVIA - City Simulator</title>
 <script src="https://cdn.babylonjs.com/babylon.js"></script>
 <style>
+  
+html,body{
+  width:100%;
+  height:100%;
+  height:100dvh;
+  margin:0;
+  overflow:hidden;
+}
+#game{
+  position:fixed;
+  inset:0;
+  width:100%;
+  height:100%;
+  touch-action:none;
+}
+#menu button{
+  flex-shrink:0;
+  min-width:95px;
+  font-size:12px;
+}
+#view button{
+  font-size:11px;
+  padding:8px;
+  min-width:65px;
+}
+#view{
+  z-index:5;
+}
+#hud{
+  z-index:5;
+}
+#menu{
+  z-index:5;
+}
+#message{
+  z-index:5;
+  pointer-events:none;
+}
+
 *{box-sizing:border-box}
 body{margin:0;background:#10232e;color:white;font-family:Arial;overflow:hidden}
 canvas{width:100%;height:100%;touch-action:none;display:block}
