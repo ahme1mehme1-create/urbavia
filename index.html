@@ -1,0 +1,258 @@
+
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>URBAVIA - City Simulator</title>
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#10232e;color:white;font-family:Arial;overflow:hidden}
+canvas{width:100%;height:100%;touch-action:none;display:block}
+#hud{position:absolute;top:0;left:0;right:0;padding:14px;background:linear-gradient(#10232eee,transparent);pointer-events:none}
+h1{margin:0;font-size:24px;letter-spacing:5px}
+small{color:#b6d5e3}
+#stats{margin-top:12px;display:flex;gap:15px;flex-wrap:wrap;font-size:13px}
+#menu{position:absolute;bottom:20px;left:10px;right:10px;display:flex;gap:8px;overflow-x:auto;padding:8px;background:#10232ee8;border-radius:16px}
+button{background:#254353;color:white;border:1px solid #ffffff30;border-radius:10px;padding:12px;min-width:82px;font-size:13px;white-space:nowrap}
+button.active{background:#138b68}
+#message{position:absolute;bottom:115px;left:15px;right:15px;text-align:center;background:#10232ed9;padding:10px;border-radius:12px;font-size:13px}
+#view{position:absolute;right:12px;top:115px;display:grid;gap:8px}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+<h1>URBAVIA</h1>
+<small>CITY SIMULATOR • ALPHA 0.1</small>
+<div id="stats">
+<span>💰 <b id="money"></b></span>
+<span>👥 <b id="population"></b></span>
+<span>😊 <b id="happiness"></b></span>
+<span>📅 <b id="day"></b></span>
+</div>
+</div>
+<div id="view">
+<button onclick="mode('camera')">Kamera</button>
+<button onclick="toggleNight()">Gece / Gündüz</button>
+<button onclick="nextDay()">Vergi topla</button>
+</div>
+<div id="message">Şehrine hoş geldin! Bir bina seç.</div>
+<div id="menu"></div>
+<script>
+const canvas=document.getElementById("game");
+const engine=new BABYLON.Engine(canvas,true);
+engine.setHardwareScalingLevel(Math.max(1,window.devicePixelRatio/1.5));
+const scene=new BABYLON.Scene(engine);
+scene.clearColor=new BABYLON.Color4(.65,.82,.94,1);
+const camera=new BABYLON.ArcRotateCamera("camera",-Math.PI/4,Math.PI/3,105,new BABYLON.Vector3(0,0,0),scene);
+camera.attachControl(canvas,true);
+camera.lowerRadiusLimit=18;
+camera.upperRadiusLimit=180;
+camera.upperBetaLimit=1.48;
+camera.panningSensibility=65;
+camera.wheelPrecision=20;
+const ambient=new BABYLON.HemisphericLight("ambient",new BABYLON.Vector3(0,1,0),scene);
+ambient.intensity=.8;
+const sun=new BABYLON.DirectionalLight("sun",new BABYLON.Vector3(-1,-2,1),scene);
+sun.position=new BABYLON.Vector3(40,80,-40);
+sun.intensity=1.1;
+const shadows=new BABYLON.ShadowGenerator(1024,sun);
+shadows.useBlurExponentialShadowMap=true;
+function mat(name,r,g,b){
+let m=new BABYLON.StandardMaterial(name,scene);
+m.diffuseColor=new BABYLON.Color3(r,g,b);
+m.specularColor=new BABYLON.Color3(.12,.12,.12);
+return m;
+}
+const grass=mat("grass",.28,.52,.23);
+const water=mat("water",.05,.38,.58);
+const road=mat("road",.15,.17,.19);
+const concrete=mat("concrete",.72,.74,.72);
+const glass=mat("glass",.18,.42,.58);
+const roof=mat("roof",.55,.19,.12);
+const green=mat("trees",.08,.35,.15);
+const wood=mat("wood",.35,.22,.12);
+const white=mat("white",.95,.95,.9);
+function box(n,w,h,d,x,y,z,m,shadow=true){
+let a=BABYLON.MeshBuilder.CreateBox(n,{width:w,height:h,depth:d},scene);
+a.position.set(x,y,z);
+a.material=m;
+a.isPickable=false;
+a.receiveShadows=true;
+if(shadow)shadows.addShadowCaster(a);
+return a;
+}
+const ocean=BABYLON.MeshBuilder.CreateGround("ocean",{width:500,height:500},scene);
+ocean.position.y=-.5;
+ocean.material=water;
+ocean.isPickable=false;
+const ground=BABYLON.MeshBuilder.CreateGround("land",{width:100,height:100},scene);
+ground.material=grass;
+ground.receiveShadows=true;
+function tree(x,z){
+box("trunk",.35,1.8,.35,x,.9,z,wood);
+let t=BABYLON.MeshBuilder.CreateSphere("tree",{diameter:2.4,segments:6},scene);
+t.position.set(x,2.4,z);
+t.scaling.y=1.25;
+t.material=green;
+t.isPickable=false;
+shadows.addShadowCaster(t);
+}
+for(let i=0;i<35;i++){
+let x=-46+(i%5)*2;
+let z=-45+Math.floor(i/5)*4;
+tree(x,z);
+}
+const mountain=mat("mountain",.32,.4,.3);
+for(let i=0;i<7;i++){
+let m=BABYLON.MeshBuilder.CreateCylinder("hill",{diameterTop:0,diameterBottom:20+i%3*5,height:12+i%4*4,tessellation:7},scene);
+m.position.set(-42+i*13,5,-55);
+m.material=mountain;
+m.isPickable=false;
+}
+let money=1000000,population=0,day=1,night=false;
+let selected="camera",buildings=[];
+const catalog={
+house:["🏠 Ev",15000,20,4],
+apartment:["🏢 Apartman",45000,100,10],
+tower:["🏙️ Gökdelen",120000,300,22],
+shop:["🏬 Mağaza",30000,0,5],
+factory:["🏭 Fabrika",70000,0,6],
+road:["🛣️ Yol",2000,0,0],
+park:["🌳 Park",10000,0,0],
+hospital:["🏥 Hastane",85000,0,7]
+};
+function message(t){
+document.getElementById("message").textContent=t;
+}
+function update(){
+document.getElementById("money").textContent=money.toLocaleString("tr-TR");
+document.getElementById("population").textContent=population;
+document.getElementById("day").textContent=day;
+let h=75+buildings.filter(b=>b.type==="park").length*4+buildings.filter(b=>b.type==="hospital").length*6-buildings.filter(b=>b.type==="factory").length*3;
+document.getElementById("happiness").textContent=Math.max(0,Math.min(100,h))+"%";
+}
+function save(){
+try{
+localStorage.setItem("urbavia-v1",JSON.stringify({money,population,day,buildings}));
+}catch(e){message("Kayıt yapılamadı.");}
+}
+function construct(type,x,z){
+let h=catalog[type][3];
+if(type==="road"){
+box("road",4.95,.12,4.95,x,.06,z,road,false);
+box("line",.12,.02,2,x,.13,z,white,false);
+return;
+}
+if(type==="park"){
+box("park",4.8,.1,4.8,x,.05,z,green,false);
+tree(x-1,z-1);
+tree(x+1,z+1);
+return;
+}
+box("foundation",4.7,.2,4.7,x,.1,z,concrete);
+box("building",3.8,h,3.8,x,h/2+.2,z,concrete);
+for(let y=1.2;y<h-.3;y+=1.6){
+for(let j=-1;j<=1;j++){
+box("window",.65,.9,.05,x+j*1.1,y,z+1.92,glass,false);
+box("window",.65,.9,.05,x+j*1.1,y,z-1.92,glass,false);
+box("window",.05,.9,.65,x+1.92,y,z+j*1.1,glass,false);
+box("window",.05,.9,.65,x-1.92,y,z+j*1.1,glass,false);
+}
+}
+if(type==="house"){
+let r=BABYLON.MeshBuilder.CreateCylinder("roof",{diameterTop:0,diameterBottom:5.8,height:1.7,tessellation:4},scene);
+r.rotation.y=Math.PI/4;
+r.position.set(x,h+1,z);
+r.material=roof;
+r.isPickable=false;
+shadows.addShadowCaster(r);
+}else{
+box("roof",4,.3,4,x,h+.3,z,white);
+}
+if(type==="factory"){
+box("chimney",.8,5,.8,x+1,h+2,z,roof);
+}
+if(type==="hospital"){
+box("cross",.5,1.8,.1,x,h-1,z+2,roof);
+box("cross",1.8,.5,.1,x,h-1,z+2,roof);
+}
+}
+function mode(t){
+selected=t;
+document.querySelectorAll("#menu button").forEach(b=>b.classList.toggle("active",b.dataset.type===t));
+message(t==="camera"?"Kamerayı hareket ettir.":catalog[t][0]+" için boş araziye dokun.");
+}
+Object.keys(catalog).forEach(t=>{
+let b=document.createElement("button");
+b.dataset.type=t;
+b.innerHTML=catalog[t][0]+"<br>"+catalog[t][1].toLocaleString("tr-TR");
+b.onclick=()=>mode(t);
+document.getElementById("menu").appendChild(b);
+});
+scene.onPointerObservable.add(info=>{
+if(info.type!==BABYLON.PointerEventTypes.POINTERTAP||selected==="camera")return;
+let pick=scene.pick(scene.pointerX,scene.pointerY,m=>m===ground);
+if(!pick.hit)return;
+let x=Math.round(pick.pickedPoint.x/5)*5;
+let z=Math.round(pick.pickedPoint.z/5)*5;
+if(Math.abs(x)>45||Math.abs(z)>45||x<-35&&z<-15)return message("Bu arazi kullanılamaz.");
+if(buildings.some(b=>b.x===x&&b.z===z))return message("Bu arazi dolu.");
+let c=catalog[selected];
+if(money<c[1])return message("Yetersiz bütçe!");
+money-=c[1];
+population+=c[2];
+construct(selected,x,z);
+buildings.push({type:selected,x,z});
+update();
+save();
+message(c[0]+" inşa edildi!");
+});
+function nextDay(){
+day++;
+let income=population*80+buildings.filter(b=>b.type==="shop").length*2000+buildings.filter(b=>b.type==="factory").length*5000;
+money+=income;
+update();
+save();
+message("Günlük gelir: "+income.toLocaleString("tr-TR"));
+}
+function toggleNight(){
+night=!night;
+ambient.intensity=night?.25:.8;
+sun.intensity=night?.08:1.1;
+scene.clearColor=night?new BABYLON.Color4(.025,.045,.12,1):new BABYLON.Color4(.65,.82,.94,1);
+}
+try{
+let data=JSON.parse(localStorage.getItem("urbavia-v1"));
+if(data){
+money=data.money;
+population=data.population;
+day=data.day;
+buildings=data.buildings;
+buildings.forEach(b=>construct(b.type,b.x,b.z));
+}
+}catch(e){}
+box("highway",8,.1,100,0,.07,53,road,false);
+box("highway",100,.1,8,0,.07,46,road,false);
+const cars=[];
+const colors=[mat("red",.8,.1,.1),mat("blue",.1,.3,.8),white];
+for(let i=0;i<8;i++){
+let car=box("car",2.5,.7,1.2,-48+i*12,.5,46+(i%2?2:-2),colors[i%3],false);
+cars.push(car);
+}
+update();
+engine.runRenderLoop(()=>{
+let dt=Math.min(engine.getDeltaTime()/1000,.05);
+cars.forEach((c,i)=>{
+c.position.x+=(i%2?1:-1)*dt*7;
+if(c.position.x>50)c.position.x=-50;
+if(c.position.x<-50)c.position.x=50;
+});
+scene.render();
+});
+window.addEventListener("resize",()=>engine.resize());
+</script>
+</body>
+</html>
